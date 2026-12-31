@@ -1,5 +1,5 @@
 # Inpaint Toolbox
-
+![Inpaint Toolbox Screenshot](inpaint-toolbox.png)
 An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpaint tab mask editor (`#img2maskimg`). All code is in `javascript/inpaint-toolbox.js` and `style.css`. No WebUI or Gradio files are changed.
 
 ## Requirements
