@@ -23,15 +23,18 @@ An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpa
 
 ## Tools
 
-The buttons are added next to Gradio's own "Mask Brush" button. They use the same button shape and size.
+The buttons are added next to Gradio's own "Mask Brush" button. They use the same button shape and size. This list follows the button order on the canvas:
 
+- **Undo / Redo:** steps back and forward through the full history. Gradio's Undo button is first, and the Redo button is next to it. Gradio's own Clear button is replaced by the CLR buttons.
+- **Close (Remove Image):** Gradio's remove button. It clears the image and the mask.
+- **Mask Brush:** Gradio's normal mask brush. Click it to go back to mask mode.
+- **Mask Opacity:** sets how strong the mask preview looks, 0 to 100 (default 52.5). Click again to open or close its slider. It is a preview only: the mask sent to the WebUI stays fully opaque.
+- **Mask Color:** opens a color picker for the mask preview. It is a preview only: the mask sent to the WebUI and the mask in the history do not change.
 - **FILL:** paints the full image into the mask with one stroke.
 - **Eraser (Mask Eraser):** erases mask paint. Click again to open or close its own size slider. The tool stays active.
 - **CLR (Clear Mask):** clears the whole mask. It does not touch unbaked paint.
 - **Paint:** paints real colors on the image (not the mask). Click again to open or close its own size slider. The tool stays active.
 - **Opacity:** sets the paint opacity, 0 to 100.
-- **Mask Opacity:** sets how strong the mask preview looks, 0 to 100 (default 52.5). Click again to open or close its slider. It is a preview only: the mask sent to the WebUI stays fully opaque.
-- **Mask Color:** opens a color picker for the mask preview. It is a preview only: the mask sent to the WebUI and the mask in the history do not change.
 - **Color swatch:** opens a color picker. It holds the paint color.
 - **Eyedropper:** click the button, then click the image to take its color. The color goes to Paint Color. Turns off after one pick.
 - **Alt + Paint Brush:** like Photoshop. Hold Alt while the Paint Brush is on and the pointer is over the image. The cursor becomes the eyedropper and the brush ring hides. Click to take a color. Release Alt to paint again.
@@ -39,8 +42,6 @@ The buttons are added next to Gradio's own "Mask Brush" button. They use the sam
 - **CLR (Clear Paint):** clears all unbaked paint. It does not change the mask.
 - **Bake:** moves painted colors into the image itself and keeps the mask.
 - **Crop:** drag a box on the image, then use Apply or Cancel.
-- **Mask Brush:** Gradio's normal mask brush. Click it to go back to mask mode.
-- **Undo / Redo:** Gradio's Undo button and a new Redo button (next to it) step back and forward through the full history. Gradio's own Clear button is replaced by the CLR buttons.
 
 **Generate** bakes your paint for the request only. After a short delay the editor goes back to the original image with your paint still unbaked, so you can keep painting or erase paint. The mask and history stay as they were. A full Bake (the Bake button) still bakes for good.
 
