@@ -23,9 +23,9 @@ An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpa
 
 ## Tools
 
-The buttons are added next to Gradio's own "Mask Brush" button. They use the same button shape and size. This list follows the button order on the canvas:
+The buttons use the same button shape and size as Gradio's default buttons.
 
-- **Undo / Redo:** steps back and forward through the full history. Gradio's Undo button is first, and the Redo button is next to it. Gradio's own Clear button is replaced by the CLR buttons.
+- **Undo / Redo:** steps back and forward through the full history.
 - **Close (Remove Image):** Gradio's remove button. It clears the image and the mask.
 - **Mask Brush:** Gradio's normal mask brush. Click it to go back to mask mode.
 - **Mask Opacity:** sets how strong the mask preview looks, 0 to 100 (default 52.5). Click again to open or close its slider. It is a preview only: the mask sent to the WebUI stays fully opaque.
