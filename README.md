@@ -16,7 +16,7 @@ An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpa
 
 ## Install
 
-1. Copy the folder `inpaint-toolbox` into `stable-diffusion-webui/extensions/`.
+1. Copy the folder `inpaint-toolbox` (or `inpaint-toolbox-main`) into `stable-diffusion-webui/extensions/`.
 2. Restart the WebUI. The WebUI scans the `extensions` folder only at startup.
 3. Reload the browser page and open the Inpaint tab.
 4. If the extension does not show in the Extensions tab, enable it there and restart.
@@ -63,4 +63,4 @@ The buttons use the same button shape and size as Gradio's default buttons.
 - Gradio cannot send an edited image and a mask together. Paint stays on the canvas until Bake. Bake removes the image, uploads the painted image again through the image input, saves the mask pixels and draws them again, then sends a mask refresh with both values.
 - Gradio's brush slider recenters the brush on any slider input event. The hotkey code changes the size without firing a native input event, to prevent the ring from jumping to the center.
 - Internal CSS class names and state keys use the old name `paint-all`. This is only an internal name and has no effect on behavior.
-- The extension folder must be named `inpaint-toolbox`: the WebUI takes the extension name from the folder name.
+- The extension folder name can be anything, such as `inpaint-toolbox` or `inpaint-toolbox-main`. The WebUI loads `javascript/*.js` and `style.css` from every folder in `extensions/`. The folder name only becomes the extension name in the Extensions tab and in the disabled extensions list.
