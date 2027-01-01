@@ -4,7 +4,7 @@ An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpa
 
 ## Requirements
 
-- **WebUI/Gradio version:** built for Automatic1111 WebUI with **Gradio 3.41.2** (WebUI 1.6 - 1.9 series). The code uses Gradio 3.41.2 canvas names, CSS classes and button labels (`Use brush`, `Undo`, `Clear`, `Remove Image`). It will probably not work on WebUI versions with Gradio 4.
+- **WebUI/Gradio version:** built for and tested on Automatic1111 WebUI **v1.10.1** with **Gradio 3.41.2**. It may also work on other WebUI versions with Gradio 3.41.2 (1.6 - 1.9 series). The code uses Gradio 3.41.2 canvas names, CSS classes and button labels (`Use brush`, `Undo`, `Clear`, `Remove Image`). It will probably not work on WebUI versions with Gradio 4.
 - **Browser:** a current Chrome or Edge. The layout uses CSS `:has()`.
 - **Canvas Hotkeys settings:** the default settings of the built-in "Canvas Zoom and Pan" extension work as-is:
   - Ctrl + wheel = brush size
@@ -35,7 +35,7 @@ The buttons are added next to Gradio's own "Mask Brush" button. They use the sam
 - **Color swatch:** opens a color picker. It holds the paint color.
 - **Eyedropper:** click the button, then click the image to take its color. The color goes to Paint Color. Turns off after one pick.
 - **Alt + Paint Brush:** like Photoshop. Hold Alt while the Paint Brush is on and the pointer is over the image. The cursor becomes the eyedropper and the brush ring hides. Click to take a color. Release Alt to paint again.
-- **Paint Eraser:** erases paint that is not baked yet. It does not change the mask.
+- **Paint Eraser:** erases paint that is not baked yet. It does not change the mask. Click again to open or close its own size slider. The tool stays active.
 - **CLR (Clear Paint):** clears all unbaked paint. It does not change the mask.
 - **Bake:** moves painted colors into the image itself and keeps the mask.
 - **Crop:** drag a box on the image, then use Apply or Cancel.
@@ -50,7 +50,7 @@ The buttons are added next to Gradio's own "Mask Brush" button. They use the sam
 - **Brush ring:** a thin ring with a soft glow, drawn on a full-screen overlay at screen resolution. Its color adapts to light and dark images. It is hidden while the eyedropper, Alt picking or crop is on.
 - **Edge painting:** strokes keep going when the pointer leaves the image but stays within the brush radius. This makes it easy to paint mask right to the image edge.
 - **Hotkey size steps:** one wheel notch or key press changes the size by 1 image pixel. A second one within 100 ms uses a fast step: 1% of the full size range while the brush is below 25% of the maximum size, then 3% above that. Same for Q/W keys.
-- **Slider toggle:** a second click on Eraser or Paint closes its slider. The tool stays on.
+- **Slider toggle:** a second click on Eraser, Paint or Paint Eraser closes its slider. The tool stays on.
 - **Tool highlight:** the active tool has an outline, so you always see which mode you are in.
 - **Bigger, centered buttons:** toolbar buttons are larger, and the native brush size slider is centered.
 - **Tooltips:** each added button has a short text hint.
