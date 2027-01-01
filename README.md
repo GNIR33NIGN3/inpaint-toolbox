@@ -1,5 +1,5 @@
 # Inpaint Toolbox
-![Inpaint Toolbox Screenshot](inpaint-toolbox.png)
+
 An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpaint tab mask editor (`#img2maskimg`). All code is in `javascript/inpaint-toolbox.js` and `style.css`. No WebUI or Gradio files are changed.
 
 ## Requirements
@@ -25,18 +25,22 @@ An extension for Automatic1111 Stable Diffusion WebUI. It adds tools to the Inpa
 
 The buttons are added next to Gradio's own "Mask Brush" button. They use the same button shape and size.
 
-- **ALL (Mask All):** paints the full image into the mask with one stroke.
-- **Eraser:** erases mask paint. Click again to open or close its own size slider. The tool stays active.
+- **FILL:** paints the full image into the mask with one stroke.
+- **Eraser (Mask Eraser):** erases mask paint. Click again to open or close its own size slider. The tool stays active.
+- **CLR (Clear Mask):** clears the whole mask. It does not touch unbaked paint.
 - **Paint:** paints real colors on the image (not the mask). Click again to open or close its own size slider. The tool stays active.
 - **Opacity:** sets the paint opacity, 0 to 100.
 - **Color swatch:** opens a color picker. It holds the paint color.
 - **Eyedropper:** click the button, then click the image to take its color. The color goes to Paint Color. Turns off after one pick.
 - **Alt + Paint Brush:** like Photoshop. Hold Alt while the Paint Brush is on and the pointer is over the image. The cursor becomes the eyedropper and the brush ring hides. Click to take a color. Release Alt to paint again.
+- **Paint Eraser:** erases paint that is not baked yet. It does not change the mask.
+- **CLR (Clear Paint):** clears all unbaked paint. It does not change the mask.
 - **Bake:** moves painted colors into the image itself and keeps the mask.
 - **Crop:** drag a box on the image, then use Apply or Cancel.
 - **Mask Brush:** Gradio's normal mask brush. Click it to go back to mask mode.
+- **Undo / Redo:** Gradio's Undo button and a new Redo button (next to it) step back and forward through the full history. Gradio's own Clear button is replaced by the CLR buttons.
 
-**Generate** also bakes first, so no paint is lost when you generate.
+**Generate** bakes your paint for the request only. After a short delay the editor goes back to the original image with your paint still unbaked, so you can keep painting or erase paint. The mask and history stay as they were. A full Bake (the Bake button) still bakes for good.
 
 ## Extra features (quality of life)
 
@@ -48,6 +52,7 @@ The buttons are added next to Gradio's own "Mask Brush" button. They use the sam
 - **Tool highlight:** the active tool has an outline, so you always see which mode you are in.
 - **Bigger, centered buttons:** toolbar buttons are larger, and the native brush size slider is centered.
 - **Tooltips:** each added button has a short text hint.
+- **Full history:** Undo and Redo cover every step: mask strokes, paint, erases, FILL, both CLR buttons, Bake and Crop. History is kept until the image is removed or the page is closed. Undo after Bake or Crop puts the old image back. Snapshots stay in browser memory only (no files are written to the outputs folder) and the newest 100 steps are kept. Keyboard: Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes.
 
 ## Notes for maintainers
 

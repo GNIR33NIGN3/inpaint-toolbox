@@ -40,8 +40,26 @@
                 tool: 'mask',
                 pointerDown: false,
                 strokeKinds: new Map(),
+                paintLayer: null,
+                strokeStart: null,
+                strokeDirty: false,
+                baseCanvas: null,
+                baseCanvasImg: null,
+                baseCanvasSrc: null,
+                baseBlob: null,
+                baseBlobImg: null,
+                baseBlobSrc: null,
+                lastImgEl: null,
+                lastImgSrc: null,
+                frozenMode: false,
+                internalUndo: false,
+                historyBusy: false,
+                historyChain: Promise.resolve(),
+                historyGen: 0,
+                history: {entries: [], index: -1},
                 frozenMask: null,
                 hasPendingPaint: false,
+                tempBake: null,
                 baking: false,
                 bypassGenerateHook: false,
                 eyedropper: false,
@@ -55,7 +73,6 @@
                 paintRadius: null,
                 maskRadius: null,
                 autoOpenedBrushSlider: false,
-                lastImgEl: null,
                 windowHooked: false,
                 cropping: false,
                 crop: null,
@@ -76,6 +93,7 @@
         state.strokeKinds.clear();
         state.frozenMask = null;
         state.hasPendingPaint = false;
+        state.strokeDirty = false;
     }
 
     function hardResetState(state) {
@@ -119,54 +137,171 @@
         ctx.restore();
     }
 
-    function drawPaintPath(container, ops, lineWidth, color, opacity) {
-        for (const key of ['temp', 'drawing']) {
-            const canvas = container.querySelector('canvas[key="' + key + '"]');
-            const ctx = canvas ? canvas.getContext('2d') : null;
-            if (ctx) {
-                strokeOps(ctx, ops, lineWidth, color, opacity);
-            }
-        }
+    function cloneCanvas(src) {
+        const out = document.createElement('canvas');
+        out.width = src.width;
+        out.height = src.height;
+        out.getContext('2d').drawImage(src, 0, 0);
+        return out;
     }
 
-    function snapshotTemp(container, state) {
+    function layerScale(container) {
         const tempCanvas = container.querySelector('canvas[key="temp"]');
-        if (!tempCanvas || tempCanvas.width <= 0 || tempCanvas.height <= 0) {
-            state.paintSnapshot = null;
-            return;
+        const maskCanvas = container.querySelector('canvas[key="mask"]');
+        if (tempCanvas && maskCanvas && maskCanvas.width > 0) {
+            return tempCanvas.width / maskCanvas.width;
         }
-        let snap = state.paintSnapshot;
-        if (!snap) {
-            snap = document.createElement('canvas');
-            state.paintSnapshot = snap;
-        }
-        if (snap.width !== tempCanvas.width) {
-            snap.width = tempCanvas.width;
-        }
-        if (snap.height !== tempCanvas.height) {
-            snap.height = tempCanvas.height;
-        }
-        copyCanvas(tempCanvas, snap);
+        return window.devicePixelRatio || 1;
     }
 
-    function drawPaintLive(container, state, ops, lineWidth, color, opacity) {
+    function ensurePaintLayer(container, state) {
         const tempCanvas = container.querySelector('canvas[key="temp"]');
-        const tempCtx = tempCanvas ? tempCanvas.getContext('2d') : null;
-        const snap = state.paintSnapshot;
-        if (!tempCtx || !snap) {
-            drawPaintPath(container, ops, lineWidth, color, opacity);
-            return;
+        if (!tempCanvas) {
+            return null;
         }
-        tempCtx.save();
-        tempCtx.setTransform(1, 0, 0, 1, 0, 0);
-        tempCtx.clearRect(0, 0, tempCanvas.width, tempCanvas.height);
-        tempCtx.drawImage(snap, 0, 0);
-        tempCtx.restore();
-        strokeOps(tempCtx, ops, lineWidth, color, opacity);
+        let layer = state.paintLayer;
+        if (!layer) {
+            layer = document.createElement('canvas');
+            state.paintLayer = layer;
+        }
+        if (layer.width !== tempCanvas.width) {
+            layer.width = tempCanvas.width;
+        }
+        if (layer.height !== tempCanvas.height) {
+            layer.height = tempCanvas.height;
+        }
+        return layer;
+    }
+
+    function imgKey(img) {
+        if (!img) {
+            return '';
+        }
+        return (img.currentSrc || img.getAttribute('src') || '') + '|' + img.naturalWidth + 'x' + img.naturalHeight;
+    }
+
+    function ensureBaseCanvas(container, state) {
+        const img = container.querySelector('img.absolute-img');
+        const tempCanvas = container.querySelector('canvas[key="temp"]');
+        if (!img || !tempCanvas || !img.complete || img.naturalWidth <= 0) {
+            return null;
+        }
+        const key = imgKey(img);
+        if (state.baseCanvasImg !== img || state.baseCanvasSrc !== key || !state.baseCanvas) {
+            const canvas = state.baseCanvas || document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            canvas.getContext('2d').drawImage(img, 0, 0);
+            state.baseCanvasImg = img;
+            state.baseCanvasSrc = key;
+            state.baseCanvas = canvas;
+        }
+        return state.baseCanvas;
+    }
+
+    function composeTemp(container, state) {
+        const tempCanvas = container.querySelector('canvas[key="temp"]');
         const drawingCanvas = container.querySelector('canvas[key="drawing"]');
+        if (!tempCanvas) {
+            return;
+        }
+        const base = ensureBaseCanvas(container, state);
+        if (!base) {
+            return;
+        }
+        const ctx = tempCanvas.getContext('2d');
+        const layer = ensurePaintLayer(container, state);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, tempCanvas.width, tempCanvas.height);
+        ctx.drawImage(base, 0, 0, tempCanvas.width, tempCanvas.height);
+        if (layer) {
+            ctx.drawImage(layer, 0, 0, tempCanvas.width, tempCanvas.height);
+        }
+        ctx.restore();
         if (drawingCanvas) {
             copyCanvas(tempCanvas, drawingCanvas);
         }
+    }
+
+    function snapshotStroke(container, state) {
+        const layer = ensurePaintLayer(container, state);
+        if (!layer) {
+            return;
+        }
+        let snap = state.strokeStart;
+        if (!snap) {
+            snap = document.createElement('canvas');
+            state.strokeStart = snap;
+        }
+        if (snap.width !== layer.width) {
+            snap.width = layer.width;
+        }
+        if (snap.height !== layer.height) {
+            snap.height = layer.height;
+        }
+        copyCanvas(layer, snap);
+    }
+
+    function paintStroke(container, state, ops, lineWidth, color, opacity, erase) {
+        const layer = ensurePaintLayer(container, state);
+        if (!layer) {
+            return;
+        }
+        const ctx = layer.getContext('2d');
+        const scale = layerScale(container);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, layer.width, layer.height);
+        if (state.strokeStart) {
+            ctx.drawImage(state.strokeStart, 0, 0);
+        }
+        ctx.restore();
+        ctx.save();
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        if (erase) {
+            ctx.globalCompositeOperation = 'destination-out';
+            strokeOps(ctx, ops, lineWidth, '#000000', 1);
+            ctx.globalCompositeOperation = 'source-over';
+        } else {
+            strokeOps(ctx, ops, lineWidth, color, opacity);
+        }
+        ctx.restore();
+        composeTemp(container, state);
+    }
+
+    function clearPaintLayer(container, state) {
+        const layer = ensurePaintLayer(container, state);
+        if (layer) {
+            const ctx = layer.getContext('2d');
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, layer.width, layer.height);
+            ctx.restore();
+        }
+        state.hasPendingPaint = false;
+    }
+
+    function canvasHasContent(canvas) {
+        if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+            return false;
+        }
+        try {
+            const mini = document.createElement('canvas');
+            mini.width = 32;
+            mini.height = 32;
+            const mctx = mini.getContext('2d');
+            mctx.drawImage(canvas, 0, 0, 32, 32);
+            const data = mctx.getImageData(0, 0, 32, 32).data;
+            for (let i = 3; i < data.length; i += 4) {
+                if (data[i] > 0) {
+                    return true;
+                }
+            }
+        } catch (error) {
+            return true;
+        }
+        return false;
     }
 
     function patchMaskCanvas(container, state) {
@@ -224,7 +359,12 @@
             return result;
         };
         maskCtx.stroke = function (...args) {
-
+            if (!state.pointerDown && state.frozenMode) {
+                return undefined;
+            }
+            if (state.pointerDown) {
+                state.strokeDirty = true;
+            }
             const sig = signature();
             let kind = state.strokeKinds.get(sig);
 
@@ -240,6 +380,9 @@
                 };
                 state.strokeKinds.set(sig, kind);
                 state.hasPendingPaint = true;
+            } else if (state.pointerDown && state.tool === 'paintErase') {
+                kind = {type: 'paintErase', width: activeRadius(state, maskCtx.lineWidth)};
+                state.strokeKinds.set(sig, kind);
             } else if (state.pointerDown && state.tool === 'mask') {
                 kind = {type: 'mask', width: activeRadius(state, maskCtx.lineWidth)};
                 state.strokeKinds.set(sig, kind);
@@ -251,10 +394,15 @@
                 const opacity = typeof kind.opacity === 'number' ? kind.opacity : 1;
                 const paintWidth = width != null ? width : maskCtx.lineWidth;
                 if (state.pointerDown) {
-                    drawPaintLive(container, state, ops, paintWidth, kind.color, opacity);
-                } else {
-
-                    drawPaintPath(container, ops, paintWidth, kind.color, opacity);
+                    paintStroke(container, state, ops, paintWidth, kind.color, opacity, false);
+                }
+                return undefined;
+            }
+            if (kind && kind.type === 'paintErase') {
+                const paintWidth = width != null ? width : maskCtx.lineWidth;
+                if (state.pointerDown) {
+                    paintStroke(container, state, ops, paintWidth, '#000000', 1, true);
+                    state.hasPendingPaint = canvasHasContent(state.paintLayer);
                 }
                 return undefined;
             }
@@ -284,7 +432,7 @@
         if (state.tool === 'erase' && state.eraserRadius != null) {
             return state.eraserRadius;
         }
-        if (state.tool === 'paint' && state.paintRadius != null) {
+        if ((state.tool === 'paint' || state.tool === 'paintErase') && state.paintRadius != null) {
             return state.paintRadius;
         }
         if (state.tool === 'mask' && state.maskRadius != null) {
@@ -510,13 +658,23 @@
 
         const down = () => {
             state.pointerDown = true;
-            if (state.tool === 'paint' && !state.cropping && !state.eyedropper) {
-                snapshotTemp(container, state);
+            if ((state.tool === 'paint' || state.tool === 'paintErase') && !state.cropping && !state.eyedropper) {
+                snapshotStroke(container, state);
             }
         };
         const up = () => {
             setTimeout(() => {
+                if (!state.pointerDown) {
+                    return;
+                }
                 state.pointerDown = false;
+                if (state.strokeDirty) {
+                    state.strokeDirty = false;
+                    composeTemp(container, state);
+                    const layer = state.paintLayer;
+                    state.hasPendingPaint = !!(layer && canvasHasContent(layer));
+                    stampHistory(container, state);
+                }
             }, 0);
         };
         const pick = (event) => {
@@ -817,6 +975,7 @@
         const picker = container.querySelector('.paint-all-picker-button');
         const crop = container.querySelector('.paint-all-crop-button');
         const opacity = container.querySelector('.paint-all-opacity-button');
+        const paintEraser = container.querySelector('.paint-all-paint-erase-button');
         const idle = !state.eyedropper && !state.cropping;
         if (brushButton) {
             brushButton.classList.toggle('is-active', idle && state.tool === 'mask');
@@ -826,6 +985,9 @@
         }
         if (els.paintButton) {
             els.paintButton.classList.toggle('is-active', idle && state.tool === 'paint');
+        }
+        if (paintEraser) {
+            paintEraser.classList.toggle('is-active', idle && state.tool === 'paintErase');
         }
         if (picker) {
             picker.classList.toggle('is-active', state.eyedropper);
@@ -957,7 +1119,229 @@
         });
     }
 
-    async function bakePaint(container, state) {
+    function canvasToBlob(canvas) {
+        return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    }
+
+    function blobToImage(blob) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+                URL.revokeObjectURL(url);
+                resolve(img);
+            };
+            img.onerror = () => {
+                URL.revokeObjectURL(url);
+                reject(new Error('History image decode failed'));
+            };
+            img.src = url;
+        });
+    }
+
+    function imageToCanvas(img) {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        return canvas;
+    }
+
+    function updateHistoryButtons(container, state) {
+        const hist = state.history;
+        const undoBtn = container.querySelector('button[aria-label="Undo"]');
+        const redoBtn = container.querySelector('.paint-all-redo-button');
+        if (undoBtn) {
+            undoBtn.classList.toggle('paint-all-history-off', hist.index <= 0);
+        }
+        if (redoBtn) {
+            redoBtn.classList.toggle('paint-all-history-off', hist.index >= hist.entries.length - 1);
+        }
+    }
+
+    function resetHistory(container, state) {
+        state.historyGen += 1;
+        state.history = {entries: [], index: -1};
+        state.tempBake = null;
+        state.baseCanvas = null;
+        state.baseCanvasImg = null;
+        state.baseCanvasSrc = null;
+        state.baseBlob = null;
+        state.baseBlobImg = null;
+        state.baseBlobSrc = null;
+        state.historyChain = Promise.resolve();
+        updateHistoryButtons(container, state);
+    }
+
+    function stampHistory(container, state) {
+        const gen = state.historyGen;
+        state.historyChain = state.historyChain
+            .then(() => doStampHistory(container, state, gen))
+            .catch((error) => console.error('History save failed:', error));
+        return state.historyChain;
+    }
+
+    async function doStampHistory(container, state, gen) {
+        if (gen !== state.historyGen || state.baking || state.historyBusy) {
+            return;
+        }
+        const img = container.querySelector('img.absolute-img');
+        const maskCanvas = container.querySelector('canvas[key="mask"]');
+        if (!img || !maskCanvas) {
+            return;
+        }
+        if (!img.complete || img.naturalWidth <= 0) {
+            await new Promise((resolve) => {
+                img.addEventListener('load', resolve, {once: true});
+                setTimeout(resolve, 2000);
+            });
+        }
+        if (gen !== state.historyGen || state.historyBusy || !img.complete || img.naturalWidth <= 0) {
+            return;
+        }
+        const key = imgKey(img);
+        let baseBlob = state.baseBlob;
+        if (state.baseBlobImg !== img || state.baseBlobSrc !== key || !baseBlob) {
+            baseBlob = await canvasToBlob(imageToCanvas(img));
+        }
+        const layer = state.paintLayer;
+        const paintBlob = layer && canvasHasContent(layer) ? await canvasToBlob(layer) : null;
+        const maskBlob = canvasHasContent(maskCanvas) ? await canvasToBlob(maskCanvas) : null;
+        if (gen !== state.historyGen || state.historyBusy) {
+            return;
+        }
+        state.baseBlob = baseBlob;
+        state.baseBlobImg = img;
+        state.baseBlobSrc = key;
+        const hist = state.history;
+        hist.entries = hist.entries.slice(0, hist.index + 1);
+        hist.entries.push({base: baseBlob, paint: paintBlob, mask: maskBlob});
+        while (hist.entries.length > 100) {
+            hist.entries.shift();
+        }
+        hist.index = hist.entries.length - 1;
+        updateHistoryButtons(container, state);
+    }
+
+    function refreshMaskNative(container, state) {
+        const undoBtn = container.querySelector('button[aria-label="Undo"]');
+        if (!undoBtn) {
+            return;
+        }
+        state.internalUndo = true;
+        state.frozenMode = true;
+        try {
+            undoBtn.click();
+        } finally {
+            state.internalUndo = false;
+            state.frozenMode = false;
+        }
+    }
+
+    function setPaintFromCanvas(container, state, source) {
+        const layer = ensurePaintLayer(container, state);
+        if (!layer) {
+            return;
+        }
+        const ctx = layer.getContext('2d');
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, layer.width, layer.height);
+        if (source) {
+            ctx.drawImage(source, 0, 0, layer.width, layer.height);
+        }
+        ctx.restore();
+    }
+
+    async function restoreEntry(container, state, entry, prevBase) {
+        const maskImg = entry.mask ? await blobToImage(entry.mask) : null;
+        const baseChanged = entry.base !== prevBase;
+        state.frozenMask = maskImg;
+        if (baseChanged) {
+            state.baking = true;
+            try {
+                await swapImageBlob(container, state, entry.base, maskImg);
+            } finally {
+                state.baking = false;
+            }
+            const newImg = container.querySelector('img.absolute-img');
+            state.baseCanvas = null;
+            state.baseCanvasImg = null;
+            state.baseCanvasSrc = null;
+            state.baseBlob = entry.base;
+            state.baseBlobImg = newImg;
+            state.baseBlobSrc = imgKey(newImg);
+        } else {
+            state.frozenMask = maskImg;
+            refreshMaskNative(container, state);
+        }
+        const paintCanvas = entry.paint ? imageToCanvas(await blobToImage(entry.paint)) : null;
+        setPaintFromCanvas(container, state, paintCanvas);
+        state.hasPendingPaint = !!paintCanvas;
+        state.strokeKinds.clear();
+        state.strokeDirty = false;
+        composeTemp(container, state);
+    }
+
+    async function historyStep(container, state, dir) {
+        if (state.baking || state.historyBusy) {
+            return;
+        }
+        const hist = state.history;
+        const next = hist.index + dir;
+        if (next < 0 || next >= hist.entries.length) {
+            return;
+        }
+        cancelEyedropper(container, state);
+        if (state.cropping) {
+            exitCrop(container, state);
+        }
+        state.historyBusy = true;
+        try {
+            await state.historyChain;
+            const prev = hist.entries[hist.index];
+            const entry = hist.entries[next];
+            hist.index = next;
+            await restoreEntry(container, state, entry, prev ? prev.base : null);
+            layoutToolGaps(container);
+        } catch (error) {
+            console.error('History step failed:', error);
+        } finally {
+            state.historyBusy = false;
+            updateHistoryButtons(container, state);
+            updateToolHighlight(container, state);
+        }
+    }
+
+    function clearMaskOnly(container, state) {
+        if (state.baking || state.historyBusy) {
+            return;
+        }
+        cancelEyedropper(container, state);
+        if (state.cropping) {
+            exitCrop(container, state);
+        }
+        state.frozenMask = null;
+        refreshMaskNative(container, state);
+        state.strokeKinds.clear();
+        composeTemp(container, state);
+        stampHistory(container, state);
+    }
+
+    function clearPaintOnly(container, state) {
+        if (state.baking || state.historyBusy) {
+            return;
+        }
+        cancelEyedropper(container, state);
+        if (state.cropping) {
+            exitCrop(container, state);
+        }
+        clearPaintLayer(container, state);
+        composeTemp(container, state);
+        stampHistory(container, state);
+    }
+
+    async function bakePaint(container, state, temporary = false) {
         if (state.baking) {
             return false;
         }
@@ -966,8 +1350,28 @@
         if (!tempCanvas || !maskCanvas) {
             return false;
         }
+        composeTemp(container, state);
+
+        let saved = null;
+        if (temporary) {
+            const base = ensureBaseCanvas(container, state);
+            const img = container.querySelector('img.absolute-img');
+            const layer = state.paintLayer;
+            const baseKey = imgKey(img);
+            let baseBlob = state.baseBlob;
+            if (!base || !baseBlob || state.baseBlobImg !== img || state.baseBlobSrc !== baseKey) {
+                baseBlob = base ? await canvasToBlob(base) : null;
+            }
+            if (base && baseBlob) {
+                saved = {
+                    baseBlob: baseBlob,
+                    paintCanvas: layer ? cloneCanvas(layer) : null,
+                };
+            }
+        }
 
         state.baking = true;
+        let ok = false;
         try {
 
             const out = document.createElement('canvas');
@@ -979,16 +1383,77 @@
             state.frozenMask = frozen;
 
             await swapImage(container, state, out, frozen);
+            ok = true;
             return true;
         } catch (error) {
             console.error('Bake paint failed:', error);
             return false;
         } finally {
             state.baking = false;
+            if (ok) {
+                clearPaintLayer(container, state);
+                composeTemp(container, state);
+                if (saved) {
+                    state.tempBake = saved;
+                } else {
+                    stampHistory(container, state);
+                }
+            }
+        }
+    }
+
+    async function revertTempBake(container, state) {
+        const saved = state.tempBake;
+        if (!saved) {
+            return;
+        }
+        state.tempBake = null;
+        cancelEyedropper(container, state);
+        const maskCanvas = container.querySelector('canvas[key="mask"]');
+        state.baking = true;
+        try {
+            const frozen = maskCanvas ? await loadMaskImage(maskCanvas.toDataURL('image/png')) : null;
+            state.frozenMask = frozen;
+            await swapImageBlob(container, state, saved.baseBlob, frozen);
+            const newImg = container.querySelector('img.absolute-img');
+            state.baseCanvas = null;
+            state.baseCanvasImg = null;
+            state.baseCanvasSrc = null;
+            state.baseBlob = saved.baseBlob;
+            state.baseBlobImg = newImg;
+            state.baseBlobSrc = imgKey(newImg);
+            const layer = ensurePaintLayer(container, state);
+            if (layer) {
+                const ctx = layer.getContext('2d');
+                ctx.save();
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.clearRect(0, 0, layer.width, layer.height);
+                if (saved.paintCanvas) {
+                    ctx.drawImage(saved.paintCanvas, 0, 0, layer.width, layer.height);
+                }
+                ctx.restore();
+            }
+            state.hasPendingPaint = !!(layer && canvasHasContent(layer));
+            state.strokeKinds.clear();
+            state.strokeDirty = false;
+            composeTemp(container, state);
+        } catch (error) {
+            console.error('Revert bake failed:', error);
+        } finally {
+            state.baking = false;
+            updateToolHighlight(container, state);
         }
     }
 
     async function swapImage(container, state, outCanvas, frozen) {
+        const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, 'image/png'));
+        if (!blob) {
+            throw new Error('Image could not be made');
+        }
+        return swapImageBlob(container, state, blob, frozen);
+    }
+
+    async function swapImageBlob(container, state, blob, frozen) {
         const removeButton = container.querySelector('button[aria-label="Remove Image"]');
         if (!removeButton) {
             throw new Error('Remove Image button not found');
@@ -1001,10 +1466,6 @@
         }
         await wait(80);
 
-        const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, 'image/png'));
-        if (!blob) {
-            throw new Error('Image could not be made');
-        }
         const file = new File([blob], 'image.png', {type: 'image/png'});
         const fileInput = container.querySelector('[data-testid="image"] input[type="file"]');
         if (!fileInput) {
@@ -1035,7 +1496,7 @@
         trackPointer(container, state);
         const newMask = container.querySelector('canvas[key="mask"]');
         const newMaskCtx = newMask ? newMask.getContext('2d') : null;
-        if (newMaskCtx) {
+        if (newMaskCtx && frozen) {
             try {
                 newMaskCtx.drawImage(frozen, 0, 0, newMask.width, newMask.height);
             } catch (error) {
@@ -1048,16 +1509,24 @@
         state.hasPendingPaint = false;
         state.sliderOpen = {erase: false, paint: false, opacity: false};
         const undoButton = container.querySelector('button[aria-label="Undo"]');
-        if (undoButton) {
-            undoButton.click();
+        state.internalUndo = true;
+        state.frozenMode = true;
+        try {
+            if (undoButton) {
+                undoButton.click();
+            }
+        } finally {
+            state.internalUndo = false;
+            state.frozenMode = false;
         }
         await wait(120);
 
         state.lastImgEl = container.querySelector('img.absolute-img');
+        state.lastImgSrc = imgKey(state.lastImgEl);
         injectPaintAllButton();
     }
 
-    async function runBake(container, state) {
+    async function runBake(container, state, temporary = false) {
         if (state.baking) {
             return false;
         }
@@ -1070,7 +1539,7 @@
             await setTool(container, state, 'mask');
             await wait(50);
         }
-        return bakePaint(container, state);
+        return bakePaint(container, state, temporary);
     }
 
     function exitCrop(container, state) {
@@ -1302,16 +1771,23 @@
         exitCrop(container, state);
 
         state.baking = true;
+        let ok = false;
         try {
             const frozen = await loadMaskImage(maskOut.toDataURL('image/png'));
             state.frozenMask = frozen;
             state.hasPendingPaint = false;
             state.strokeKinds.clear();
             await swapImage(container, state, out, frozen);
+            ok = true;
         } catch (error) {
             console.error('Crop failed:', error);
         } finally {
             state.baking = false;
+            if (ok) {
+                clearPaintLayer(container, state);
+                composeTemp(container, state);
+                stampHistory(container, state);
+            }
         }
     }
 
@@ -1484,51 +1960,90 @@
         }
 
         const imgEl = container.querySelector('img.absolute-img');
-        if (state.lastImgEl && imgEl && imgEl !== state.lastImgEl && !state.baking) {
-            hardResetState(state);
+        const imgSrc = imgKey(imgEl);
+        if (imgEl && imgSrc !== state.lastImgSrc && !state.baking) {
+            if (state.lastImgSrc != null) {
+                hardResetState(state);
+                const maskCanvas = container.querySelector('canvas[key="mask"]');
+                if (maskCanvas) {
+                    maskCanvas.getContext('2d').clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+                }
+            }
+            clearPaintLayer(container, state);
+            resetHistory(container, state);
+            composeTemp(container, state);
+            stampHistory(container, state);
         }
         if (imgEl) {
             state.lastImgEl = imgEl;
+            state.lastImgSrc = imgSrc;
         }
 
         if (!container.__paintAllResetHooked) {
             container.__paintAllResetHooked = true;
             container.addEventListener('click', (event) => {
                 const target = event.target instanceof Element
-                    ? event.target.closest('button[aria-label="Clear"], button[aria-label="Remove Image"]')
+                    ? event.target.closest('button[aria-label="Clear"], button[aria-label="Remove Image"], button[aria-label="Undo"]')
                     : null;
                 if (!target) {
                     return;
                 }
+                const label = target.getAttribute('aria-label');
                 const st = getState(container);
-                if (st.baking) {
+                if (label === 'Undo') {
+                    if (st.internalUndo || st.historyBusy || st.baking) {
+                        return;
+                    }
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    historyStep(container, st, -1);
+                    return;
+                }
+                if (st.baking || st.historyBusy) {
                     return;
                 }
                 if (st.cropping) {
                     exitCrop(container, st);
                 }
-                if (target.getAttribute('aria-label') === 'Clear') {
-                    resetPaintHistory(st);
-                } else {
-                    hardResetState(st);
-                }
                 cancelEyedropper(container, st);
+                if (label === 'Remove Image') {
+                    hardResetState(st);
+                    clearPaintLayer(container, st);
+                    resetHistory(container, st);
+                    st.lastImgEl = null;
+                    st.lastImgSrc = null;
+                }
             }, true);
+        }
+
+        const nativeClear = container.querySelector('button[aria-label="Clear"]');
+        if (nativeClear) {
+            nativeClear.classList.add('paint-all-native-clear');
+        }
+        const nativeUndo = container.querySelector('button[aria-label="Undo"]');
+        if (nativeUndo && !container.querySelector('.paint-all-redo-button')) {
+            const redo = cloneBrushButton(nativeUndo, 'paint-all-redo-button', 'Redo');
+            redo.button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                historyStep(container, state, 1);
+            });
+            nativeUndo.parentElement.insertBefore(redo.button, nativeUndo.nextSibling);
         }
 
         if (!settingsWrap.querySelector('.paint-all-button')) {
             const span = document.createElement('span');
             span.className = 'paint-all';
 
-            const made = cloneBrushButton(brushButton, 'paint-all-button', 'Mask All');
+            const made = cloneBrushButton(brushButton, 'paint-all-button', 'Fill Mask');
             const button = made.button;
             if (made.icon) {
                 made.icon.innerHTML = '';
                 const text = document.createElement('span');
-                text.textContent = 'ALL';
+                text.textContent = 'FILL';
                 made.icon.appendChild(text);
             } else {
-                button.textContent = 'ALL';
+                button.textContent = 'FILL';
             }
 
             button.addEventListener('click', (event) => {
@@ -1545,6 +2060,28 @@
                     });
             });
 
+            span.appendChild(button);
+            settingsWrap.appendChild(span);
+        }
+
+        if (!settingsWrap.querySelector('.paint-all-clear-button')) {
+            const span = document.createElement('span');
+            span.className = 'paint-all-clear';
+            const made = cloneBrushButton(brushButton, 'paint-all-clear-button', 'Clear Mask');
+            const button = made.button;
+            if (made.icon) {
+                made.icon.innerHTML = '';
+                const text = document.createElement('span');
+                text.textContent = 'CLR';
+                made.icon.appendChild(text);
+            } else {
+                button.textContent = 'CLR';
+            }
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                clearMaskOnly(container, state);
+            });
             span.appendChild(button);
             settingsWrap.appendChild(span);
         }
@@ -1734,6 +2271,53 @@
             }
         }
 
+        if (!settingsWrap.querySelector('.paint-all-paint-erase-button')) {
+            const made = makeIconButton(brushButton, settingsWrap, 'paint-all-paint-erase', 'paint-all-paint-erase-button', 'Paint Eraser', ERASER_SVG);
+            if (made) {
+                made.button.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (state.baking || state.historyBusy) {
+                        return;
+                    }
+                    if (state.tool === 'paintErase' && !state.eyedropper) {
+                        return;
+                    }
+                    if (made.button.dataset.busy) {
+                        return;
+                    }
+                    made.button.dataset.busy = '1';
+                    setTool(container, state, 'paintErase')
+                        .catch((error) => console.error('Paint eraser toggle failed:', error))
+                        .finally(() => {
+                            delete made.button.dataset.busy;
+                        });
+                });
+            }
+        }
+
+        if (!settingsWrap.querySelector('.paint-all-paint-clear-button')) {
+            const span = document.createElement('span');
+            span.className = 'paint-all-paint-clear';
+            const made = cloneBrushButton(brushButton, 'paint-all-paint-clear-button', 'Clear Paint');
+            const button = made.button;
+            if (made.icon) {
+                made.icon.innerHTML = '';
+                const text = document.createElement('span');
+                text.textContent = 'CLR';
+                made.icon.appendChild(text);
+            } else {
+                button.textContent = 'CLR';
+            }
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                clearPaintOnly(container, state);
+            });
+            span.appendChild(button);
+            settingsWrap.appendChild(span);
+        }
+
         if (!settingsWrap.querySelector('.paint-all-bake-button')) {
             const made = makeIconButton(brushButton, settingsWrap, 'paint-all-bake', 'paint-all-bake-button', 'Bake paint into image', BAKE_SVG);
             if (made) {
@@ -1772,8 +2356,15 @@
             }
         }
 
+        const eraserSpan = settingsWrap.querySelector('.paint-all-erase');
+        const clearSpan = settingsWrap.querySelector('.paint-all-clear');
+        if (eraserSpan && clearSpan && (clearSpan.compareDocumentPosition(eraserSpan) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+            settingsWrap.insertBefore(eraserSpan, clearSpan);
+        }
+
         layoutToolGaps(container);
         updateToolHighlight(container, state);
+        updateHistoryButtons(container, state);
 
         if (!brushButton.__paintAllHooked) {
             brushButton.__paintAllHooked = true;
@@ -1868,10 +2459,11 @@
 
     function hotkeyAdjust(container, state, direction, fast = false) {
         const tool = state.tool;
-        const key = tool === 'erase' ? 'eraserRadius' : tool === 'paint' ? 'paintRadius' : 'maskRadius';
+        const isPaint = tool === 'paint' || tool === 'paintErase';
+        const key = tool === 'erase' ? 'eraserRadius' : isPaint ? 'paintRadius' : 'maskRadius';
         const slider = tool === 'erase'
             ? container.querySelector('.paint-all-eraser-radius')
-            : tool === 'paint'
+            : isPaint
                 ? container.querySelector('.paint-all-paint-radius')
                 : null;
         const nativeInput = container.querySelector('input[aria-label="Brush radius"]');
@@ -2083,12 +2675,50 @@
             state.bypassGenerateHook = true;
             button.click();
         };
-        runBake(container, state)
-            .then(finish)
+        runBake(container, state, true)
+            .then(() => {
+                finish();
+                if (state.tempBake) {
+                    state.baking = true;
+                    setTimeout(() => {
+                        revertTempBake(container, state).catch((error) => {
+                            console.error('Revert bake failed:', error);
+                            state.baking = false;
+                        });
+                    }, 500);
+                }
+            })
             .catch((error) => {
                 console.error('Bake before Generate failed:', error);
                 finish();
             });
+    }, true);
+
+    document.addEventListener('keydown', (event) => {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+            return;
+        }
+        const key = event.key.toLowerCase();
+        const isUndo = key === 'z' && !event.shiftKey;
+        const isRedo = key === 'y' || (key === 'z' && event.shiftKey);
+        if (!isUndo && !isRedo) {
+            return;
+        }
+        const target = event.target;
+        if (target instanceof Element) {
+            const tag = target.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+                return;
+            }
+        }
+        const container = visibleSketchContainer();
+        if (!container) {
+            return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const state = getState(container);
+        historyStep(container, state, isRedo ? 1 : -1);
     }, true);
 
     onUiLoaded(injectPaintAllButton);

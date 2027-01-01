@@ -6,11 +6,14 @@
 }
 
 #img2maskimg .paint-all,
+#img2maskimg .paint-all-clear,
 #img2maskimg .paint-all-erase,
 #img2maskimg .paint-all-paint,
 #img2maskimg .paint-all-opacity,
 #img2maskimg .paint-all-color,
 #img2maskimg .paint-all-picker,
+#img2maskimg .paint-all-paint-erase,
+#img2maskimg .paint-all-paint-clear,
 #img2maskimg .paint-all-bake,
 #img2maskimg .paint-all-crop {
     display: block;
@@ -28,7 +31,9 @@
     align-items: center;
 }
 
-#img2maskimg .paint-all-button .paint-all-icon span {
+#img2maskimg .paint-all-button .paint-all-icon span,
+#img2maskimg .paint-all-clear-button .paint-all-icon span,
+#img2maskimg .paint-all-paint-clear-button .paint-all-icon span {
     font-size: 20px;
     font-weight: 600;
     line-height: 1;
@@ -54,6 +59,7 @@
 #img2maskimg .wrap button,
 #img2maskimg .paint-all-crop-actions button,
 #img2maskimg button[aria-label="Undo"],
+#img2maskimg button[aria-label="Redo"],
 #img2maskimg button[aria-label="Clear"],
 #img2maskimg button[aria-label="Remove Image"] {
     padding: 4px;
@@ -62,6 +68,7 @@
 #img2maskimg .wrap button:hover,
 #img2maskimg .paint-all-crop-actions button:hover,
 #img2maskimg button[aria-label="Undo"]:hover,
+#img2maskimg button[aria-label="Redo"]:hover,
 #img2maskimg button[aria-label="Clear"]:hover,
 #img2maskimg button[aria-label="Remove Image"]:hover {
     padding: 3px;
@@ -69,6 +76,7 @@
 }
 
 #img2maskimg button[aria-label="Undo"] > div,
+#img2maskimg button[aria-label="Redo"] > div,
 #img2maskimg button[aria-label="Clear"] > div,
 #img2maskimg button[aria-label="Remove Image"] > div {
     width: 28px;
@@ -83,6 +91,7 @@
 #img2maskimg .brush button.is-active,
 #img2maskimg .paint-all-eraser-button.is-active,
 #img2maskimg .paint-all-paint-button.is-active,
+#img2maskimg .paint-all-paint-erase-button.is-active,
 #img2maskimg .paint-all-opacity-button.is-active,
 #img2maskimg .paint-all-picker-button.is-active,
 #img2maskimg .paint-all-crop-button.is-active {
@@ -161,6 +170,18 @@
     display: flex;
     gap: var(--spacing-sm);
     pointer-events: auto;
+}
+
+#img2maskimg button.paint-all-native-clear {
+    display: none !important;
+}
+
+#img2maskimg .paint-all-redo-button .paint-all-icon svg {
+    transform: scaleX(-1);
+}
+
+#img2maskimg .paint-all-history-off {
+    opacity: 0.35;
 }
 
 #img2maskimg canvas[key="interface"] {
