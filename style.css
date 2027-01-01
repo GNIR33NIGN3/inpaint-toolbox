@@ -11,6 +11,8 @@
 #img2maskimg .paint-all-paint,
 #img2maskimg .paint-all-opacity,
 #img2maskimg .paint-all-color,
+#img2maskimg .paint-all-mask-opacity,
+#img2maskimg .paint-all-mask-color,
 #img2maskimg .paint-all-picker,
 #img2maskimg .paint-all-paint-erase,
 #img2maskimg .paint-all-paint-clear,
@@ -21,7 +23,9 @@
 
 #img2maskimg .paint-all-erase,
 #img2maskimg .paint-all-paint,
-#img2maskimg .paint-all-opacity {
+#img2maskimg .paint-all-paint-erase,
+#img2maskimg .paint-all-opacity,
+#img2maskimg .paint-all-mask-opacity {
     position: relative;
 }
 
@@ -93,6 +97,7 @@
 #img2maskimg .paint-all-paint-button.is-active,
 #img2maskimg .paint-all-paint-erase-button.is-active,
 #img2maskimg .paint-all-opacity-button.is-active,
+#img2maskimg .paint-all-mask-opacity-button.is-active,
 #img2maskimg .paint-all-picker-button.is-active,
 #img2maskimg .paint-all-crop-button.is-active {
     outline: 2px solid var(--color-accent, #ff7c00);
@@ -100,7 +105,8 @@
     color: var(--color-accent, #ff7c00);
 }
 
-#img2maskimg .paint-all-swatch {
+#img2maskimg .paint-all-swatch,
+#img2maskimg .mask-all-swatch {
     display: block;
     width: 24px;
     height: 24px;
@@ -109,13 +115,16 @@
     background: #ffffff;
 }
 
-#img2maskimg .paint-all-color-input {
+#img2maskimg .paint-all-color-input,
+#img2maskimg .mask-all-color-input {
     display: none;
 }
 
 #img2maskimg .paint-all-eraser-radius,
 #img2maskimg .paint-all-paint-radius,
-#img2maskimg .paint-all-opacity-slider {
+#img2maskimg .paint-all-paint-erase-radius,
+#img2maskimg .paint-all-opacity-slider,
+#img2maskimg .paint-all-mask-opacity-slider {
     display: none;
     position: absolute;
     top: 50%;
@@ -136,7 +145,9 @@
 
 #img2maskimg .paint-all-erase.slider-open .paint-all-eraser-radius,
 #img2maskimg .paint-all-paint.slider-open .paint-all-paint-radius,
-#img2maskimg .paint-all-opacity.slider-open .paint-all-opacity-slider {
+#img2maskimg .paint-all-paint-erase.slider-open .paint-all-paint-erase-radius,
+#img2maskimg .paint-all-opacity.slider-open .paint-all-opacity-slider,
+#img2maskimg .paint-all-mask-opacity.slider-open .paint-all-mask-opacity-slider {
     display: block;
 }
 
@@ -186,6 +197,31 @@
 
 #img2maskimg canvas[key="interface"] {
     opacity: 0 !important;
+}
+
+#img2maskimg.paint-all-mask-preview-on canvas[key="mask"] {
+    visibility: hidden;
+}
+
+#img2maskimg canvas.paint-all-mask-preview {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    margin: auto;
+    display: block;
+    pointer-events: none;
+}
+
+#img2maskimg canvas.paint-all-mask-preview.lr {
+    border-right: 1px solid var(--border-color-primary);
+    border-left: 1px solid var(--border-color-primary);
+}
+
+#img2maskimg canvas.paint-all-mask-preview.tb {
+    border-top: 1px solid var(--border-color-primary);
+    border-bottom: 1px solid var(--border-color-primary);
 }
 
 #img2maskimg.paint-all-picking canvas[key="interface"] {

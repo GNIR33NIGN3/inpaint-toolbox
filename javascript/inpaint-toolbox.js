@@ -66,11 +66,15 @@
                 altHeld: false,
                 pointerOverCanvas: false,
                 altPicking: false,
-                sliderOpen: {erase: false, paint: false, opacity: false},
+                sliderOpen: {erase: false, paint: false, opacity: false, maskOpacity: false},
                 paintColor: '#ffffff',
                 paintOpacity: 100,
+                maskColor: '#0b0f19',
+                maskOpacity: 52.5,
+                maskPreviewRaf: 0,
                 eraserRadius: null,
                 paintRadius: null,
+                paintEraseRadius: null,
                 maskRadius: null,
                 autoOpenedBrushSlider: false,
                 windowHooked: false,
@@ -99,7 +103,7 @@
     function hardResetState(state) {
         resetPaintHistory(state);
         state.tool = 'mask';
-        state.sliderOpen = {erase: false, paint: false, opacity: false};
+        state.sliderOpen = {erase: false, paint: false, opacity: false, maskOpacity: false};
         state.autoOpenedBrushSlider = false;
         state.maskRadius = null;
         state.eyedropper = false;
@@ -320,6 +324,7 @@
         const origLineTo = maskCtx.lineTo.bind(maskCtx);
         const origStroke = maskCtx.stroke.bind(maskCtx);
         const origClearRect = maskCtx.clearRect.bind(maskCtx);
+        const origDrawImage = maskCtx.drawImage.bind(maskCtx);
 
         const round = (value) => Math.round(value * 1000) / 1000;
         let ops = [];
@@ -356,6 +361,12 @@
                     console.error('Mask restore failed:', error);
                 }
             }
+            scheduleMaskPreview(container, state);
+            return result;
+        };
+        maskCtx.drawImage = function (...args) {
+            const result = origDrawImage(...args);
+            scheduleMaskPreview(container, state);
             return result;
         };
         maskCtx.stroke = function (...args) {
@@ -415,6 +426,7 @@
                 const result = origStroke(...args);
                 maskCtx.globalCompositeOperation = 'source-over';
                 maskCtx.lineWidth = savedWidth;
+                scheduleMaskPreview(container, state);
                 return result;
             }
             if (kind && kind.type === 'mask' && width != null) {
@@ -422,9 +434,12 @@
                 maskCtx.lineWidth = width;
                 const result = origStroke(...args);
                 maskCtx.lineWidth = savedWidth;
+                scheduleMaskPreview(container, state);
                 return result;
             }
-            return origStroke(...args);
+            const fallback = origStroke(...args);
+            scheduleMaskPreview(container, state);
+            return fallback;
         };
     }
 
@@ -432,7 +447,10 @@
         if (state.tool === 'erase' && state.eraserRadius != null) {
             return state.eraserRadius;
         }
-        if ((state.tool === 'paint' || state.tool === 'paintErase') && state.paintRadius != null) {
+        if (state.tool === 'paintErase' && state.paintEraseRadius != null) {
+            return state.paintEraseRadius;
+        }
+        if (state.tool === 'paint' && state.paintRadius != null) {
             return state.paintRadius;
         }
         if (state.tool === 'mask' && state.maskRadius != null) {
@@ -885,8 +903,11 @@
         }
         raiseMaskRange(container, input);
         if (state.tool === 'mask' && state.maskRadius != null) {
-
-            input.value = String(state.maskRadius);
+            const target = String(state.maskRadius);
+            if (input.value !== target) {
+                input.value = target;
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+            }
         }
         if (input.__paintAllInputHooked) {
             return;
@@ -901,11 +922,15 @@
                 state.maskRadius = value;
                 return;
             }
-            if (state.tool !== 'erase' && state.tool !== 'paint') {
+            if (state.tool !== 'erase' && state.tool !== 'paint' && state.tool !== 'paintErase') {
                 return;
             }
-            const key = state.tool === 'erase' ? 'eraserRadius' : 'paintRadius';
-            const selector = state.tool === 'erase' ? '.paint-all-eraser-radius' : '.paint-all-paint-radius';
+            const key = state.tool === 'erase' ? 'eraserRadius' : state.tool === 'paintErase' ? 'paintEraseRadius' : 'paintRadius';
+            const selector = state.tool === 'erase'
+                ? '.paint-all-eraser-radius'
+                : state.tool === 'paintErase'
+                    ? '.paint-all-paint-erase-radius'
+                    : '.paint-all-paint-radius';
             const slider = container.querySelector(selector);
             if (slider) {
                 slider.value = String(value);
@@ -934,7 +959,7 @@
         slider.max = String(max);
         slider.step = String(BRUSH_STEP);
         if (state[radiusKey] == null || state[radiusKey] < min || state[radiusKey] > max) {
-            state[radiusKey] = 20 * scale;
+            state[radiusKey] = 50 * scale;
         }
         slider.value = String(state[radiusKey]);
 
@@ -947,13 +972,16 @@
             paintButton: container.querySelector('.paint-all-paint-button'),
             eraserSlider: container.querySelector('.paint-all-eraser-radius'),
             paintSlider: container.querySelector('.paint-all-paint-radius'),
+            paintEraseSlider: container.querySelector('.paint-all-paint-erase-radius'),
         };
     }
 
     const SLIDER_SPANS = {
         erase: '.paint-all-erase',
         paint: '.paint-all-paint',
+        paintErase: '.paint-all-paint-erase',
         opacity: '.paint-all-opacity',
+        maskOpacity: '.paint-all-mask-opacity',
     };
 
     function setSliderOpen(container, state, tool, open) {
@@ -975,6 +1003,7 @@
         const picker = container.querySelector('.paint-all-picker-button');
         const crop = container.querySelector('.paint-all-crop-button');
         const opacity = container.querySelector('.paint-all-opacity-button');
+        const maskOpacity = container.querySelector('.paint-all-mask-opacity-button');
         const paintEraser = container.querySelector('.paint-all-paint-erase-button');
         const idle = !state.eyedropper && !state.cropping;
         if (brushButton) {
@@ -997,6 +1026,9 @@
         }
         if (opacity) {
             opacity.classList.toggle('is-active', !!state.sliderOpen.opacity);
+        }
+        if (maskOpacity) {
+            maskOpacity.classList.toggle('is-active', !!state.sliderOpen.maskOpacity);
         }
         scheduleRingOverlay(container, state);
     }
@@ -1033,6 +1065,80 @@
         if (colorInput && colorInput.value !== color) {
             colorInput.value = color;
         }
+    }
+
+    function applyMaskColor(container, state, color) {
+        state.maskColor = color;
+        const swatch = container.querySelector('.mask-all-swatch');
+        if (swatch) {
+            swatch.style.background = color;
+        }
+        const colorInput = container.querySelector('.mask-all-color-input');
+        if (colorInput && colorInput.value !== color) {
+            colorInput.value = color;
+        }
+        scheduleMaskPreview(container, state);
+    }
+
+    function ensureMaskPreview(container) {
+        const maskCanvas = container.querySelector('canvas[key="mask"]');
+        if (!maskCanvas || !maskCanvas.parentElement) {
+            return null;
+        }
+        let preview = maskCanvas.parentElement.querySelector('canvas.paint-all-mask-preview');
+        if (!preview) {
+            preview = document.createElement('canvas');
+            preview.className = 'paint-all-mask-preview';
+            maskCanvas.parentElement.insertBefore(preview, maskCanvas.nextSibling);
+        }
+        if (preview.width !== maskCanvas.width) {
+            preview.width = maskCanvas.width;
+        }
+        if (preview.height !== maskCanvas.height) {
+            preview.height = maskCanvas.height;
+        }
+        if (preview.style.width !== maskCanvas.style.width) {
+            preview.style.width = maskCanvas.style.width;
+        }
+        if (preview.style.height !== maskCanvas.style.height) {
+            preview.style.height = maskCanvas.style.height;
+        }
+        if (preview.style.zIndex !== maskCanvas.style.zIndex) {
+            preview.style.zIndex = maskCanvas.style.zIndex;
+        }
+        container.classList.add('paint-all-mask-preview-on');
+        return preview;
+    }
+
+    function renderMaskPreview(container, state) {
+        const maskCanvas = container.querySelector('canvas[key="mask"]');
+        const preview = ensureMaskPreview(container);
+        if (!maskCanvas || !preview) {
+            return;
+        }
+        const ctx = preview.getContext('2d');
+        if (!ctx) {
+            return;
+        }
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, preview.width, preview.height);
+        ctx.drawImage(maskCanvas, 0, 0);
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = state.maskColor;
+        ctx.fillRect(0, 0, preview.width, preview.height);
+        ctx.restore();
+        preview.style.opacity = String(state.maskOpacity / 100);
+    }
+
+    function scheduleMaskPreview(container, state) {
+        if (state.maskPreviewRaf) {
+            return;
+        }
+        state.maskPreviewRaf = requestAnimationFrame(() => {
+            state.maskPreviewRaf = 0;
+            renderMaskPreview(container, state);
+        });
     }
 
     async function setTool(container, state, tool) {
@@ -1076,9 +1182,10 @@
             wrap.classList.add('paint-all-tool-on');
             setSliderOpen(container, state, 'erase', tool === 'erase');
             setSliderOpen(container, state, 'paint', tool === 'paint');
+            setSliderOpen(container, state, 'paintErase', tool === 'paintErase');
 
-            const slider = tool === 'erase' ? els.eraserSlider : els.paintSlider;
-            const radiusKey = tool === 'erase' ? 'eraserRadius' : 'paintRadius';
+            const slider = tool === 'erase' ? els.eraserSlider : tool === 'paintErase' ? els.paintEraseSlider : els.paintSlider;
+            const radiusKey = tool === 'erase' ? 'eraserRadius' : tool === 'paintErase' ? 'paintEraseRadius' : 'paintRadius';
             if (slider) {
                 setupToolSlider(container, state, slider, radiusKey);
 
@@ -1092,6 +1199,7 @@
             wrap.classList.remove('paint-all-tool-on');
             setSliderOpen(container, state, 'erase', false);
             setSliderOpen(container, state, 'paint', false);
+            setSliderOpen(container, state, 'paintErase', false);
 
             const input = brushInput(wrap);
             if (input && state.maskRadius != null) {
@@ -1507,7 +1615,7 @@
 
         state.strokeKinds.clear();
         state.hasPendingPaint = false;
-        state.sliderOpen = {erase: false, paint: false, opacity: false};
+        state.sliderOpen = {erase: false, paint: false, opacity: false, maskOpacity: false};
         const undoButton = container.querySelector('button[aria-label="Undo"]');
         state.internalUndo = true;
         state.frozenMode = true;
@@ -1979,6 +2087,22 @@
             state.lastImgSrc = imgSrc;
         }
 
+        if (state.maskRadius == null) {
+            const maskCanvas = container.querySelector('canvas[key="mask"]');
+            const interfaceCanvas = container.querySelector('canvas[key="interface"]');
+            const layoutWidth = interfaceCanvas ? (interfaceCanvas.offsetWidth || interfaceCanvas.getBoundingClientRect().width) : 0;
+            if (maskCanvas && layoutWidth > 0) {
+                state.maskRadius = 50 * (maskCanvas.width / layoutWidth);
+            }
+        }
+        if (nativeInput && state.tool === 'mask' && state.maskRadius != null) {
+            const target = String(state.maskRadius);
+            if (nativeInput.value !== target) {
+                nativeInput.value = target;
+                nativeInput.dispatchEvent(new Event('input', {bubbles: true}));
+            }
+        }
+
         if (!container.__paintAllResetHooked) {
             container.__paintAllResetHooked = true;
             container.addEventListener('click', (event) => {
@@ -2184,6 +2308,75 @@
             settingsWrap.appendChild(span);
         }
 
+        if (!settingsWrap.querySelector('.paint-all-mask-opacity-button')) {
+            const span = document.createElement('span');
+            span.className = 'paint-all-mask-opacity';
+
+            const made = cloneBrushButton(brushButton, 'paint-all-mask-opacity-button', 'Mask Opacity');
+            const button = made.button;
+            if (made.icon) {
+                made.icon.innerHTML = OPACITY_SVG;
+            }
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.min = '0';
+            slider.max = '100';
+            slider.step = '0.5';
+            slider.value = String(state.maskOpacity);
+            slider.className = 'paint-all-mask-opacity-slider';
+            slider.setAttribute('aria-label', 'Mask opacity');
+            slider.addEventListener('input', () => {
+                state.maskOpacity = Number(slider.value);
+                scheduleMaskPreview(container, state);
+            });
+
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setSliderOpen(container, state, 'maskOpacity', !state.sliderOpen.maskOpacity);
+            });
+
+            span.appendChild(button);
+            span.appendChild(slider);
+            settingsWrap.appendChild(span);
+        }
+
+        if (!settingsWrap.querySelector('.paint-all-mask-color-button')) {
+            const span = document.createElement('span');
+            span.className = 'paint-all-mask-color';
+
+            const made = cloneBrushButton(brushButton, 'paint-all-mask-color-button', 'Mask Color');
+            const button = made.button;
+            if (made.icon) {
+                made.icon.innerHTML = '<span class="mask-all-swatch"></span>';
+            }
+
+            const colorInput = document.createElement('input');
+            colorInput.type = 'color';
+            colorInput.className = 'mask-all-color-input';
+            colorInput.setAttribute('aria-label', 'Mask color value');
+            colorInput.value = state.maskColor;
+            colorInput.addEventListener('input', () => {
+                applyMaskColor(container, state, colorInput.value);
+            });
+
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                colorInput.click();
+            });
+
+            span.appendChild(button);
+            span.appendChild(colorInput);
+            settingsWrap.appendChild(span);
+
+            const swatch = span.querySelector('.mask-all-swatch');
+            if (swatch) {
+                swatch.style.background = state.maskColor;
+            }
+        }
+
         if (!settingsWrap.querySelector('.paint-all-opacity-button')) {
             const span = document.createElement('span');
             span.className = 'paint-all-opacity';
@@ -2272,28 +2465,53 @@
         }
 
         if (!settingsWrap.querySelector('.paint-all-paint-erase-button')) {
-            const made = makeIconButton(brushButton, settingsWrap, 'paint-all-paint-erase', 'paint-all-paint-erase-button', 'Paint Eraser', ERASER_SVG);
-            if (made) {
-                made.button.addEventListener('click', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (state.baking || state.historyBusy) {
-                        return;
-                    }
-                    if (state.tool === 'paintErase' && !state.eyedropper) {
-                        return;
-                    }
-                    if (made.button.dataset.busy) {
-                        return;
-                    }
-                    made.button.dataset.busy = '1';
-                    setTool(container, state, 'paintErase')
-                        .catch((error) => console.error('Paint eraser toggle failed:', error))
-                        .finally(() => {
-                            delete made.button.dataset.busy;
-                        });
-                });
+            const span = document.createElement('span');
+            span.className = 'paint-all-paint-erase';
+            const made = cloneBrushButton(brushButton, 'paint-all-paint-erase-button', 'Paint Eraser');
+            const button = made.button;
+            if (made.icon) {
+                made.icon.innerHTML = ERASER_SVG;
             }
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.className = 'paint-all-paint-erase-radius';
+            slider.setAttribute('aria-label', 'Paint eraser radius');
+            slider.addEventListener('input', () => {
+                state.paintEraseRadius = Number(slider.value);
+                if (state.tool !== 'paintErase') {
+                    return;
+                }
+                const wrap = brushButton.closest('.wrap');
+                if (wrap) {
+                    setBrushInputValue(wrap, state.paintEraseRadius);
+                }
+            });
+
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (state.baking || state.historyBusy) {
+                    return;
+                }
+                if (state.tool === 'paintErase' && !state.eyedropper) {
+                    setSliderOpen(container, state, 'paintErase', !state.sliderOpen.paintErase);
+                    return;
+                }
+                if (button.dataset.busy) {
+                    return;
+                }
+                button.dataset.busy = '1';
+                setTool(container, state, 'paintErase')
+                    .catch((error) => console.error('Paint eraser toggle failed:', error))
+                    .finally(() => {
+                        delete button.dataset.busy;
+                    });
+            });
+
+            span.appendChild(button);
+            span.appendChild(slider);
+            settingsWrap.appendChild(span);
         }
 
         if (!settingsWrap.querySelector('.paint-all-paint-clear-button')) {
@@ -2362,6 +2580,19 @@
             settingsWrap.insertBefore(eraserSpan, clearSpan);
         }
 
+        const brushAnchor = brushButton.closest('.brush') || brushButton;
+        const maskOpacitySpan = settingsWrap.querySelector('.paint-all-mask-opacity');
+        const maskColorSpan = settingsWrap.querySelector('.paint-all-mask-color');
+        if (brushAnchor.parentElement === settingsWrap) {
+            if (maskOpacitySpan && maskOpacitySpan.parentElement === settingsWrap && brushAnchor.nextElementSibling !== maskOpacitySpan) {
+                settingsWrap.insertBefore(maskOpacitySpan, brushAnchor.nextSibling);
+            }
+            if (maskColorSpan && maskColorSpan.parentElement === settingsWrap && maskOpacitySpan && maskOpacitySpan.nextElementSibling !== maskColorSpan) {
+                settingsWrap.insertBefore(maskColorSpan, maskOpacitySpan.nextSibling);
+            }
+        }
+
+        scheduleMaskPreview(container, state);
         layoutToolGaps(container);
         updateToolHighlight(container, state);
         updateHistoryButtons(container, state);
@@ -2459,13 +2690,16 @@
 
     function hotkeyAdjust(container, state, direction, fast = false) {
         const tool = state.tool;
-        const isPaint = tool === 'paint' || tool === 'paintErase';
-        const key = tool === 'erase' ? 'eraserRadius' : isPaint ? 'paintRadius' : 'maskRadius';
+        const isPaintErase = tool === 'paintErase';
+        const isPaint = tool === 'paint' || isPaintErase;
+        const key = tool === 'erase' ? 'eraserRadius' : isPaintErase ? 'paintEraseRadius' : isPaint ? 'paintRadius' : 'maskRadius';
         const slider = tool === 'erase'
             ? container.querySelector('.paint-all-eraser-radius')
-            : isPaint
-                ? container.querySelector('.paint-all-paint-radius')
-                : null;
+            : isPaintErase
+                ? container.querySelector('.paint-all-paint-erase-radius')
+                : isPaint
+                    ? container.querySelector('.paint-all-paint-radius')
+                    : null;
         const nativeInput = container.querySelector('input[aria-label="Brush radius"]');
 
         let min = 0;
@@ -2491,7 +2725,7 @@
 
         let value = state[key];
         if (value == null) {
-            value = nativeInput ? Number(nativeInput.value) : 20 * (max / MAX_BRUSH);
+            value = nativeInput ? Number(nativeInput.value) : 50 * (max / MAX_BRUSH);
         }
         if (!Number.isFinite(value)) {
             value = min;

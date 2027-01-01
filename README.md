@@ -30,6 +30,8 @@ The buttons are added next to Gradio's own "Mask Brush" button. They use the sam
 - **CLR (Clear Mask):** clears the whole mask. It does not touch unbaked paint.
 - **Paint:** paints real colors on the image (not the mask). Click again to open or close its own size slider. The tool stays active.
 - **Opacity:** sets the paint opacity, 0 to 100.
+- **Mask Opacity:** sets how strong the mask preview looks, 0 to 100 (default 52.5). Click again to open or close its slider. It is a preview only: the mask sent to the WebUI stays fully opaque.
+- **Mask Color:** opens a color picker for the mask preview. It is a preview only: the mask sent to the WebUI and the mask in the history do not change.
 - **Color swatch:** opens a color picker. It holds the paint color.
 - **Eyedropper:** click the button, then click the image to take its color. The color goes to Paint Color. Turns off after one pick.
 - **Alt + Paint Brush:** like Photoshop. Hold Alt while the Paint Brush is on and the pointer is over the image. The cursor becomes the eyedropper and the brush ring hides. Click to take a color. Release Alt to paint again.
